@@ -1,0 +1,283 @@
+# Creating a self-contained single-file prototype: student_wellness.html
+html = r"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Student Wellness — Prototype</title>
+<!-- Chart.js -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+  :root{--bg:#0f1724;--card:#0b1220;--muted:#94a3b8;--accent:#7c3aed;--glass:rgba(255,255,255,0.03)}
+  html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,'Helvetica Neue',Arial;background:linear-gradient(180deg,#071024 0%, #071827 100%);color:#e6eef8}
+  .container{max-width:960px;margin:28px auto;padding:20px}
+  header{display:flex;align-items:center;gap:16px;margin-bottom:18px}
+  header h1{font-size:20px;margin:0}
+  .grid{display:grid;grid-template-columns:1fr 380px;gap:18px}
+  .card{background:var(--card);padding:16px;border-radius:12px;box-shadow:0 6px 18px rgba(2,6,23,0.6)}
+  label{display:block;font-size:13px;color:var(--muted);margin-bottom:8px}
+  .row{display:flex;gap:8px;align-items:center}
+  input[type="range"]{width:100%}
+  textarea{width:100%;min-height:84px;border-radius:8px;padding:10px;border:1px solid rgba(255,255,255,0.04);background:var(--glass);color:inherit}
+  .btn{display:inline-block;padding:8px 12px;border-radius:10px;background:linear-gradient(90deg,var(--accent),#5b21b6);cursor:pointer;border:none;color:white}
+  .muted{color:var(--muted);font-size:13px}
+  ul.badges{display:flex;gap:6px;flex-wrap:wrap;padding:0;margin:6px 0 12px;list-style:none}
+  ul.badges li{background:rgba(255,255,255,0.04);padding:6px 8px;border-radius:999px;font-size:13px;cursor:pointer}
+  .small{font-size:13px}
+  .chart-wrap{height:260px;padding:8px}
+  footer{margin-top:14px;color:var(--muted);font-size:13px}
+  @media (max-width:900px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>Student Wellness — Daily Check‑in Prototype</h1>
+    <div class="muted">Local, privacy-first demo — data saved in your browser</div>
+  </header>
+
+  <div class="grid">
+    <section class="card" aria-labelledby="checkin">
+      <h2 id="checkin">Daily Check-in</h2>
+      <form id="form">
+        <label for="mood">Mood (1 = very low, 5 = very high)</label>
+        <div class="row">
+          <input id="mood" type="range" min="1" max="5" step="1" value="3" />
+          <div id="moodVal" class="muted small" style="width:46px;text-align:center">3</div>
+        </div>
+
+        <label for="tags">What feelings describe you? (tap to add)</label>
+        <ul class="badges" id="suggestions">
+          <li data-val="stressed">stressed</li>
+          <li data-val="anxious">anxious</li>
+          <li data-val="tired">tired</li>
+          <li data-val="motivated">motivated</li>
+          <li data-val="lonely">lonely</li>
+          <li data-val="happy">happy</li>
+        </ul>
+        <input id="tagsInput" placeholder="comma-separated tags (e.g. stressed, tired)" style="width:100%;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:var(--glass);color:inherit" />
+
+        <label for="notes">Notes (optional)</label>
+        <textarea id="notes" placeholder="Write a few sentences about how you're feeling..."></textarea>
+
+        <div style="display:flex;gap:8px;margin-top:12px;align-items:center">
+          <button type="button" id="saveBtn" class="btn">Save check-in</button>
+          <button type="button" id="exportBtn" class="btn" style="background:transparent;border:1px solid rgba(255,255,255,0.06)">Export CSV</button>
+          <div style="flex:1"></div>
+          <div id="sentimentLabel" class="muted small">Sentiment: —</div>
+        </div>
+      </form>
+
+      <hr style="border:none;border-top:1px solid rgba(255,255,255,0.03);margin:14px 0" />
+      <div id="recommendations">
+        <h3 style="margin:0 0 8px 0">Personalized suggestions</h3>
+        <ul id="recoList" style="margin:0;padding-left:18px;color:var(--muted)"></ul>
+      </div>
+    </section>
+
+    <aside class="card">
+      <h2 style="margin-top:0">Wellness Trends</h2>
+      <div class="chart-wrap">
+        <canvas id="moodChart"></canvas>
+      </div>
+      <div style="margin-top:10px">
+        <div class="small muted">Entries: <span id="count">0</span></div>
+        <div style="margin-top:8px">
+          <button id="clearBtn" class="btn" style="background:#ef4444">Clear all</button>
+          <button id="sampleBtn" class="btn" style="background:transparent;border:1px solid rgba(255,255,255,0.06)">Insert sample data</button>
+        </div>
+      </div>
+      <footer>
+        This prototype uses a simple keyword-based sentiment estimator and rule-based recommendations.
+      </footer>
+    </aside>
+  </div>
+</div>
+
+<script>
+// --- Simple client-side storage + helpers ---
+const STORAGE_KEY = "student_wellness_entries_v1";
+
+function loadEntries(){
+  try{
+    const raw = localStorage.getItem(STORAGE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  }catch(e){ return []; }
+}
+function saveEntries(list){ localStorage.setItem(STORAGE_KEY, JSON.stringify(list)); }
+
+function addEntry(entry){
+  const list = loadEntries();
+  list.push(entry);
+  saveEntries(list);
+  return list;
+}
+
+// --- lightweight sentiment estimator (rule-based) ---
+const POS = ["good","great","happy","relaxed","ok","fine","better","motivated","productive","excited"];
+const NEG = ["sad","depressed","anxious","stressed","tired","lonely","angry","overwhelmed","panic","panicattack"];
+function estimateSentiment(text){
+  if(!text) return 0;
+  const t = text.toLowerCase();
+  let score = 0;
+  POS.forEach(w=>{ if(t.includes(w)) score += 1; });
+  NEG.forEach(w=>{ if(t.includes(w)) score -= 1; });
+  // clamp to -3..3
+  if(score>3) score=3; if(score<-3) score=-3;
+  return score;
+}
+
+// --- small rule-based recommendation engine ---
+function recommendationsFor(moodVal, tags, notes, sentimentScore){
+  const recs = [];
+  if(moodVal <= 2) recs.push("Try a 5-minute breathing or grounding exercise (box breathing).");
+  if(tags.includes("stressed") || sentimentScore < -1) recs.push("Break tasks into 15-minute 'micro-sprints' and reward progress.");
+  if(tags.includes("tired")) recs.push("Consider short naps (20–30 mins) and review sleep schedule.");
+  if(tags.includes("anxious")) recs.push("Label your anxious thoughts, then challenge one small worry with evidence.");
+  if(tags.includes("motivated") || moodVal >= 4) recs.push("Keep the momentum: set a small achievable goal for today.");
+  if(notes && notes.toLowerCase().includes("homework")) recs.push("Try the Pomodoro technique for homework — 25min focus, 5min break.");
+  if(recs.length===0) recs.push("Good check-in — keep tracking! Try journaling 3x a week for reflection.");
+  return recs;
+}
+
+// --- UI wiring ---
+const mood = document.getElementById("mood");
+const moodVal = document.getElementById("moodVal");
+const suggestions = document.getElementById("suggestions");
+const tagsInput = document.getElementById("tagsInput");
+const notes = document.getElementById("notes");
+const saveBtn = document.getElementById("saveBtn");
+const exportBtn = document.getElementById("exportBtn");
+const recoList = document.getElementById("recoList");
+const sentimentLabel = document.getElementById("sentimentLabel");
+const countEl = document.getElementById("count");
+const clearBtn = document.getElementById("clearBtn");
+const sampleBtn = document.getElementById("sampleBtn");
+
+// mood display
+mood.addEventListener("input", ()=> moodVal.textContent = mood.value);
+
+// tap suggestions
+suggestions.addEventListener("click", (e)=>{
+  if(e.target && e.target.dataset && e.target.dataset.val){
+    const v = e.target.dataset.val;
+    const cur = tagsInput.value.split(",").map(s=>s.trim()).filter(Boolean);
+    if(!cur.includes(v)) cur.push(v);
+    tagsInput.value = cur.join(", ");
+  }
+});
+
+// chart setup
+let moodChart;
+function buildChart(labels, data){
+  const ctx = document.getElementById("moodChart").getContext("2d");
+  if(moodChart) moodChart.destroy();
+  moodChart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [{
+        label: 'Mood (1-5)',
+        data,
+        fill: true,
+        tension: 0.25,
+        pointRadius: 6,
+        borderWidth: 2
+      }]
+    },
+    options: {
+      scales: {
+        y: {min:1,max:5,ticks:{stepSize:1}}
+      },
+      plugins:{legend:{display:false}}
+    }
+  });
+}
+
+// render entries -> chart + count
+function refreshUI(){
+  const list = loadEntries();
+  countEl.textContent = list.length;
+  const labels = list.map((e,i)=> {
+    const d = new Date(e.ts);
+    return d.toLocaleDateString() + " " + d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+  });
+  const data = list.map(e=> e.mood);
+  buildChart(labels, data);
+}
+refreshUI();
+
+// save handler
+saveBtn.addEventListener("click", ()=>{
+  const m = parseInt(mood.value,10);
+  const tags = tagsInput.value.split(",").map(s=>s.trim()).filter(Boolean);
+  const n = notes.value.trim();
+  const sentimentScore = estimateSentiment(n + " " + tags.join(" "));
+  const recs = recommendationsFor(m, tags, n, sentimentScore);
+  const entry = { mood: m, tags, notes: n, sentimentScore, ts: new Date().toISOString() };
+  addEntry(entry);
+  // update UI
+  sentimentLabel.textContent = "Sentiment: " + (sentimentScore>0?"positive": sentimentScore<0?"negative":"neutral");
+  // show recommendations
+  recoList.innerHTML = "";
+  recs.forEach(r=> { const li = document.createElement("li"); li.textContent = r; recoList.appendChild(li); });
+  // clear notes (optional) and refresh
+  notes.value = "";
+  tagsInput.value = tags.join(", ");
+  refreshUI();
+});
+
+// export CSV
+exportBtn.addEventListener("click", ()=>{
+  const list = loadEntries();
+  if(list.length===0){ alert("No entries to export."); return; }
+  const rows = [["timestamp","mood","tags","sentimentScore","notes"]];
+  list.forEach(e=> rows.push([e.ts,e.mood, '"' + e.tags.join(";") + '"', e.sentimentScore, '"' + (e.notes || "").replace(/"/g,'""') + '"']));
+  const csv = rows.map(r=> r.join(",")).join("\n");
+  const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = "wellness_export.csv"; a.click();
+  URL.revokeObjectURL(url);
+});
+
+// clear
+clearBtn.addEventListener("click", ()=>{
+  if(!confirm("Clear all saved check-ins? This cannot be undone.")) return;
+  localStorage.removeItem(STORAGE_KEY);
+  refreshUI();
+  recoList.innerHTML = "";
+});
+
+// sample data inserter
+sampleBtn.addEventListener("click", ()=>{
+  const samples = [
+    {mood:4,tags:["motivated"],notes:"Finished assignment early, feeling productive.",sentimentScore:2,ts:new Date(Date.now()-6*24*3600*1000).toISOString()},
+    {mood:2,tags:["stressed","tired"],notes:"Lots of deadlines, not much sleep.",sentimentScore:-2,ts:new Date(Date.now()-4*24*3600*1000).toISOString()},
+    {mood:3,tags:["ok"],notes:"Normal day.",sentimentScore:0,ts:new Date(Date.now()-2*24*3600*1000).toISOString()},
+    {mood:1,tags:["anxious","lonely"],notes:"Feeling anxious about exams.",sentimentScore:-3,ts:new Date(Date.now()-1*24*3600*1000).toISOString()}
+  ];
+  const list = loadEntries().concat(samples);
+  saveEntries(list);
+  refreshUI();
+});
+
+// initial sample reco if any
+(function init(){
+  const list = loadEntries();
+  if(list.length>0){
+    const last = list[list.length-1];
+    const recs = recommendationsFor(last.mood, last.tags, last.notes, last.sentimentScore);
+    recoList.innerHTML = "";
+    recs.forEach(r=> { const li = document.createElement("li"); li.textContent = r; recoList.appendChild(li); });
+    sentimentLabel.textContent = "Sentiment: " + (last.sentimentScore>0?"positive": last.sentimentScore<0?"negative":"neutral");
+  }
+})();
+</script>
+</body>
+</html>
+"""
+path = "/mnt/data/student_wellness.html"
+with open(path, "w", encoding="utf-8") as f:
+    f.write(html)
+path
